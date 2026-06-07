@@ -1,0 +1,1 @@
+# TelegramUploader.Wpf
