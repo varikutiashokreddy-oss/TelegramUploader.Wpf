@@ -38,6 +38,7 @@
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button Content="Save Settings"
                             Command="{Binding SaveSettingsCommand}"
+                            Click="SaveSettings_Click"
                             Margin="0,0,8,0"
                             Padding="14,8"/>
                     <Button Content="Login"
@@ -123,12 +124,52 @@
                           Foreground="White"
                           GridLinesVisibility="Horizontal"
                           BorderThickness="0">
+                    <DataGrid.Resources>
+                        <Style TargetType="DataGridColumnHeader">
+                            <Setter Property="Background" Value="#1F2937"/>
+                            <Setter Property="Foreground" Value="White"/>
+                            <Setter Property="FontWeight" Value="SemiBold"/>
+                            <Setter Property="BorderBrush" Value="Transparent"/>
+                            <Setter Property="HorizontalContentAlignment" Value="Center"/>
+                            <Setter Property="Height" Value="36"/>
+                        </Style>
+                        <Style TargetType="DataGridRow">
+                            <Setter Property="Background" Value="#1F2937"/>
+                            <Setter Property="Foreground" Value="White"/>
+                            <Setter Property="BorderBrush" Value="Transparent"/>
+                            <Setter Property="BorderThickness" Value="0"/>
+                            <Style.Triggers>
+                                <Trigger Property="IsSelected" Value="True">
+                                    <Setter Property="Background" Value="#2563EB"/>
+                                    <Setter Property="Foreground" Value="White"/>
+                                </Trigger>
+                            </Style.Triggers>
+                        </Style>
+                        <Style TargetType="DataGridCell">
+                            <Setter Property="Background" Value="Transparent"/>
+                            <Setter Property="Foreground" Value="White"/>
+                            <Setter Property="BorderBrush" Value="Transparent"/>
+                        </Style>
+                    </DataGrid.Resources>
                     <DataGrid.Columns>
                         <DataGridTextColumn Header="File" Binding="{Binding FileName}" Width="2*"/>
                         <DataGridTextColumn Header="Size (MB)" Binding="{Binding SizeMb}" Width="*"/>
                         <DataGridTextColumn Header="Destination" Binding="{Binding DestinationDisplay}" Width="2*"/>
                         <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="*"/>
-                        <DataGridTextColumn Header="Progress %" Binding="{Binding ProgressPercent}" Width="*"/>
+                        <DataGridTemplateColumn Header="Progress %" Width="*">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <Grid>
+                                        <ProgressBar Value="{Binding ProgressPercent}" Minimum="0" Maximum="100"
+                                                     Height="16" VerticalAlignment="Center"
+                                                     Background="#0F1724" Foreground="#10B981"/>
+                                        <TextBlock Text="{Binding ProgressPercent, StringFormat='{}{0}%'}"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                   Foreground="White" FontWeight="SemiBold"/>
+                                    </Grid>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
                         <DataGridTextColumn Header="Caption" Binding="{Binding Caption}" Width="2*"/>
                         <DataGridTextColumn Header="Error" Binding="{Binding ErrorMessage}" Width="2*"/>
                     </DataGrid.Columns>
