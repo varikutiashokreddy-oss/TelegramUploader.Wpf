@@ -35,7 +35,10 @@ namespace TelegramUploader.Wpf.Services
             await _workerLock.WaitAsync(cancellationToken);
             try
             {
-                foreach (var item in uploads.Where(x => x.Status is "Pending" or "Failed" or "Canceled"))
+                // Snapshot the items to process to avoid "collection was modified" when
+                // the underlying collection is updated (e.g. by UI bindings or SaveUploadsAsync).
+                var itemsToProcess = uploads.Where(x => x.Status is "Pending" or "Failed" or "Canceled").ToList();
+                foreach (var item in itemsToProcess)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     await StartSingleAsync(item, peerResolver(item), uploads, cancellationToken);
