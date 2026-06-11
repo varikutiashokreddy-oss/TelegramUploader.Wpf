@@ -9,7 +9,7 @@ namespace TelegramUploader.Wpf.Models
 {
     public sealed class TelegramPeerOption
     {
-        public string DisplayName { get; set; } = string.Empty;
-        public InputPeer Peer { get; set; } = InputPeer.Self;
+        public string DisplayName { get; set; } = "";
+        public long PeerId { get; set; }
     }
 }

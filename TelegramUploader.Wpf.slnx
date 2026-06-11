@@ -1,3 +1,8 @@
 <Solution>
+  <Folder Name="/TelegramUploader.Backend/">
+    <File Path="../TelegramUploader.Backend/backend.mjs" />
+    <File Path="../TelegramUploader.Backend/package-lock.json" />
+    <File Path="../TelegramUploader.Backend/package.json" />
+  </Folder>
   <Project Path="TelegramUploader.Wpf.csproj" />
 </Solution>

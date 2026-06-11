@@ -1,62 +1,65 @@
-﻿using TelegramUploader.Wpf.Models;
-using TL;
+﻿using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using TelegramUploader.Wpf.Models;
 
 namespace TelegramUploader.Wpf.Services
 {
     public sealed class UploadQueueService
     {
-        private readonly TelegramClientService _telegramClientService;
+        private readonly MtcuteService _mtcute;
         private readonly JsonFileStore<List<UploadItem>> _uploadsStore;
-        private readonly SemaphoreSlim _workerLock = new(1, 1);
+        private readonly SemaphoreSlim _queueLock = new(1, 1);
 
-        public UploadQueueService(
-            TelegramClientService telegramClientService,
-            JsonFileStore<List<UploadItem>> uploadsStore)
+        public UploadQueueService(MtcuteService mtcute, JsonFileStore<List<UploadItem>> uploadsStore)
         {
-            _telegramClientService = telegramClientService;
+            _mtcute = mtcute;
             _uploadsStore = uploadsStore;
         }
 
-        public async Task<List<UploadItem>> LoadUploadsAsync()
-        {
-            return await _uploadsStore.LoadAsync();
-        }
-
-        public async Task SaveUploadsAsync(IEnumerable<UploadItem> uploads)
-        {
-            await _uploadsStore.SaveAsync(uploads.ToList());
-        }
+        public Task<List<UploadItem>> LoadUploadsAsync() => _uploadsStore.LoadAsync();
+        public Task SaveUploadsAsync(IEnumerable<UploadItem> uploads) =>
+            _uploadsStore.SaveAsync(uploads.ToList());
 
         public async Task StartQueueAsync(
             IList<UploadItem> uploads,
-            Func<UploadItem, InputPeer?> peerResolver,
+            Func<UploadItem, long?> peerResolver,
+            int parallelChunks,
             CancellationToken cancellationToken)
         {
-            await _workerLock.WaitAsync(cancellationToken);
+            await _queueLock.WaitAsync(cancellationToken);
             try
             {
-                // Snapshot the items to process to avoid "collection was modified" when
-                // the underlying collection is updated (e.g. by UI bindings or SaveUploadsAsync).
-                var itemsToProcess = uploads.Where(x => x.Status is "Pending" or "Failed" or "Canceled").ToList();
-                foreach (var item in itemsToProcess)
+                foreach (var item in uploads.Where(x => x.Status is "Pending" or "Failed"))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    await StartSingleAsync(item, peerResolver(item), uploads, cancellationToken);
+                    await RunSingleAsync(item, peerResolver(item), uploads, parallelChunks, cancellationToken);
                 }
             }
             finally
             {
-                _workerLock.Release();
+                _queueLock.Release();
             }
         }
 
-        public async Task StartSingleAsync(
+        public Task StartSingleAsync(
             UploadItem item,
-            InputPeer? peer,
+            long? peerId,
             IEnumerable<UploadItem> allUploads,
+            int parallelChunks,
+            CancellationToken cancellationToken) =>
+            RunSingleAsync(item, peerId, allUploads, parallelChunks, cancellationToken);
+
+        private async Task RunSingleAsync(
+            UploadItem item,
+            long? peerId,
+            IEnumerable<UploadItem> allUploads,
+            int parallelChunks,
             CancellationToken cancellationToken)
         {
-            if (peer == null)
+            if (peerId == null)
             {
                 item.Status = "Failed";
                 item.ErrorMessage = "No destination selected.";
@@ -64,31 +67,53 @@ namespace TelegramUploader.Wpf.Services
                 return;
             }
 
-            item.CancellationTokenSource ??= new CancellationTokenSource();
-            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, item.CancellationTokenSource.Token);
+            item.Status = "Uploading";
+            item.ErrorMessage = "";
+            item.ProgressPercent = 0;
+
+            var uploadId = item.Id.ToString("N");
 
             try
             {
-                await _telegramClientService.UploadAsync(item, peer, linkedCts.Token);
-                await SaveUploadsAsync(allUploads);
+                await _mtcute.StartUploadAsync(uploadId, item.FilePath, peerId.Value, item.Caption, parallelChunks);
+
+                while (true)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+
+                    var (progress, status, error) = await _mtcute.GetUploadStatusAsync(uploadId);
+                    item.ProgressPercent = progress;
+                    item.Status = status switch
+                    {
+                        "uploading" => "Uploading",
+                        "completed" => "Completed",
+                        "failed" => "Failed",
+                        _ => item.Status
+                    };
+                    if (!string.IsNullOrWhiteSpace(error))
+                        item.ErrorMessage = error;
+
+                    await SaveUploadsAsync(allUploads);
+
+                    if (status is "completed" or "failed")
+                        break;
+
+                    await Task.Delay(500, cancellationToken);
+                }
             }
             catch (OperationCanceledException)
             {
-                item.Status = "Canceled";
-                item.ErrorMessage = "Upload canceled.";
-                await SaveUploadsAsync(allUploads);
+                item.Status = "Failed";
+                item.ErrorMessage = "Canceled";
+                await _mtcute.CancelUploadAsync(uploadId);
             }
             catch (Exception ex)
             {
                 item.Status = "Failed";
                 item.ErrorMessage = ex.Message;
-                await SaveUploadsAsync(allUploads);
             }
-        }
 
-        public void Cancel(UploadItem? item)
-        {
-            item?.CancellationTokenSource?.Cancel();
+            await SaveUploadsAsync(allUploads);
         }
     }
 }

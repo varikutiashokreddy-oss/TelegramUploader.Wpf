@@ -1,5 +1,6 @@
 ﻿using System.IO;
 using System.Text.Json;
+using System.Threading.Tasks;
 
 namespace TelegramUploader.Wpf.Services
 {
@@ -21,7 +22,7 @@ namespace TelegramUploader.Wpf.Services
             if (!File.Exists(_filePath))
                 return new T();
 
-            await using var stream = File.OpenRead(_filePath);
+            using var stream = File.OpenRead(_filePath);
             var value = await JsonSerializer.DeserializeAsync<T>(stream, _jsonOptions);
             return value ?? new T();
         }
@@ -32,7 +33,7 @@ namespace TelegramUploader.Wpf.Services
             if (!string.IsNullOrWhiteSpace(directory))
                 Directory.CreateDirectory(directory);
 
-            await using var stream = File.Create(_filePath);
+            using var stream = File.Create(_filePath);
             await JsonSerializer.SerializeAsync(stream, value, _jsonOptions);
         }
     }

@@ -1,5 +1,7 @@
 ﻿using CommunityToolkit.Mvvm.ComponentModel;
+using System;
 using System.Text.Json.Serialization;
+using System.Threading;
 
 namespace TelegramUploader.Wpf.Models
 {
@@ -14,22 +16,8 @@ namespace TelegramUploader.Wpf.Models
         [ObservableProperty] private string status = "Pending";
         [ObservableProperty] private double progressPercent;
         [ObservableProperty] private string errorMessage = string.Empty;
-        [ObservableProperty] private DateTimeOffset createdAt = DateTimeOffset.Now;
-        [ObservableProperty] private DateTimeOffset? completedAt;
 
         [JsonIgnore]
         public CancellationTokenSource? CancellationTokenSource { get; set; }
-
-        [JsonIgnore]
-        public bool IsCompleted => Status == "Completed";
-
-        [JsonIgnore]
-        public bool IsFailed => Status == "Failed";
-
-        [JsonIgnore]
-        public bool IsUploading => Status == "Uploading";
-
-        [JsonIgnore]
-        public bool IsCanceled => Status == "Canceled";
     }
 }

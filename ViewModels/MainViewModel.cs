@@ -1,23 +1,26 @@
 ﻿using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Win32;
+using System;
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
+using System.Linq;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
-using TelegramUploader.Wpf.Dialogs;
 using TelegramUploader.Wpf.Models;
 using TelegramUploader.Wpf.Services;
-using TL;
 
 namespace TelegramUploader.Wpf.ViewModels
 {
     public partial class MainViewModel : ObservableObject
     {
-        private readonly TelegramClientService _telegramService;
-        private readonly UploadQueueService _uploadQueueService;
         private readonly JsonFileStore<AppSettings> _settingsStore;
         private readonly JsonFileStore<List<UploadItem>> _uploadsStore;
+        private readonly UploadQueueService _uploadQueueService;
+        private MtcuteService _mtcute;
 
         [ObservableProperty] private string apiId = "";
         [ObservableProperty] private string apiHash = "";
@@ -26,23 +29,21 @@ namespace TelegramUploader.Wpf.ViewModels
         [ObservableProperty] private string logText = "";
         [ObservableProperty] private UploadItem? selectedUpload;
         [ObservableProperty] private TelegramPeerOption? selectedPeer;
+        [ObservableProperty] private int parallelChunks = 8;
 
         public ObservableCollection<TelegramPeerOption> AvailablePeers { get; } = new();
         public ObservableCollection<UploadItem> Uploads { get; } = new();
 
         public MainViewModel(
-            TelegramClientService telegramService,
+            MtcuteService mtcute,
             UploadQueueService uploadQueueService,
             JsonFileStore<AppSettings> settingsStore,
             JsonFileStore<List<UploadItem>> uploadsStore)
         {
-            _telegramService = telegramService;
+            _mtcute = mtcute;
             _uploadQueueService = uploadQueueService;
             _settingsStore = settingsStore;
             _uploadsStore = uploadsStore;
-
-            _telegramService.InputRequested += OnInputRequestedAsync;
-            _telegramService.LogRaised += AppendLog;
 
             _ = LoadAsync();
         }
@@ -53,8 +54,6 @@ namespace TelegramUploader.Wpf.ViewModels
             ApiId = settings.ApiId;
             ApiHash = settings.ApiHash;
             PhoneNumber = settings.PhoneNumber;
-
-            await _telegramService.InitializeAsync();
 
             var uploads = await _uploadQueueService.LoadUploadsAsync();
             Uploads.Clear();
@@ -74,7 +73,8 @@ namespace TelegramUploader.Wpf.ViewModels
                 PhoneNumber = PhoneNumber.Trim()
             };
 
-            await _telegramService.SaveSettingsAsync(settings);
+            await _settingsStore.SaveAsync(settings);
+            _mtcute = new MtcuteService(settings);
             StatusMessage = "Settings saved.";
         }
 
@@ -85,8 +85,10 @@ namespace TelegramUploader.Wpf.ViewModels
             {
                 StatusMessage = "Logging in...";
                 await SaveSettingsAsync();
-                var user = await _telegramService.LoginAsync();
-                StatusMessage = user == null ? "Login failed." : $"Logged in as {user}";
+
+                var me = await _mtcute.LoginAsync();
+                StatusMessage = $"Logged in as {me}";
+
                 await RefreshDialogsAsync();
             }
             catch (Exception ex)
@@ -103,7 +105,7 @@ namespace TelegramUploader.Wpf.ViewModels
             try
             {
                 StatusMessage = "Loading available chats...";
-                var peers = await _telegramService.GetAvailablePeersAsync();
+                var peers = await _mtcute.GetPeersAsync();
 
                 AvailablePeers.Clear();
                 foreach (var peer in peers)
@@ -174,6 +176,7 @@ namespace TelegramUploader.Wpf.ViewModels
                 await _uploadQueueService.StartQueueAsync(
                     Uploads,
                     ResolvePeerForItem,
+                    ParallelChunks,
                     CancellationToken.None);
 
                 await PersistUploadsAsync();
@@ -192,8 +195,8 @@ namespace TelegramUploader.Wpf.ViewModels
             if (SelectedUpload == null)
                 return;
 
-            var peer = ResolvePeerForItem(SelectedUpload);
-            if (peer == null)
+            var peerId = ResolvePeerForItem(SelectedUpload);
+            if (peerId == null)
             {
                 MessageBox.Show("Could not resolve the selected item's destination.", "Destination Error", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
@@ -201,7 +204,13 @@ namespace TelegramUploader.Wpf.ViewModels
 
             try
             {
-                await _uploadQueueService.StartSingleAsync(SelectedUpload, peer, Uploads, CancellationToken.None);
+                await _uploadQueueService.StartSingleAsync(
+                    SelectedUpload,
+                    peerId,
+                    Uploads,
+                    ParallelChunks,
+                    CancellationToken.None);
+
                 await PersistUploadsAsync();
                 StatusMessage = "Selected upload finished.";
             }
@@ -212,76 +221,24 @@ namespace TelegramUploader.Wpf.ViewModels
             }
         }
 
-        [RelayCommand]
-        private void CancelSelected()
-        {
-            if (SelectedUpload == null)
-                return;
-
-            _uploadQueueService.Cancel(SelectedUpload);
-            StatusMessage = "Cancellation requested.";
-        }
-
-        [RelayCommand]
-        private async Task RemoveSelectedAsync()
-        {
-            if (SelectedUpload == null)
-                return;
-
-            Uploads.Remove(SelectedUpload);
-            await PersistUploadsAsync();
-            StatusMessage = "Selected upload removed.";
-        }
-
-        [RelayCommand]
-        private async Task RemoveCompletedAsync()
-        {
-            var completed = Uploads.Where(x => x.IsCompleted).ToList();
-            foreach (var item in completed)
-                Uploads.Remove(item);
-
-            await PersistUploadsAsync();
-            StatusMessage = $"Removed {completed.Count} completed item(s).";
-        }
-
-        private InputPeer? ResolvePeerForItem(UploadItem item)
+        private long? ResolvePeerForItem(UploadItem item)
         {
             var match = AvailablePeers.FirstOrDefault(x => x.DisplayName == item.DestinationDisplay);
-            return match?.Peer ?? SelectedPeer?.Peer;
+            return match?.PeerId ?? SelectedPeer?.PeerId;
         }
 
-        private async Task PersistUploadsAsync()
-        {
-            await _uploadsStore.SaveAsync(Uploads.ToList());
-        }
-
-        private Task<string?> OnInputRequestedAsync(string prompt, string description, bool isPassword)
-        {
-            return Application.Current.Dispatcher.InvokeAsync(() =>
-            {
-                var owner = Application.Current.Windows.OfType<Window>().FirstOrDefault(x => x.IsActive);
-                var dialog = new InputDialog(prompt, description, isPassword)
-                {
-                    Owner = owner
-                };
-
-                var ok = dialog.ShowDialog();
-                return ok == true ? dialog.ResponseText : null;
-            }).Task;
-        }
+        private Task PersistUploadsAsync() =>
+            _uploadsStore.SaveAsync(Uploads.ToList());
 
         private void AppendLog(string message)
         {
-            Application.Current.Dispatcher.Invoke(() =>
-            {
-                var sb = new StringBuilder();
-                sb.AppendLine($"[{DateTime.Now:HH:mm:ss}] {message}");
+            var sb = new StringBuilder();
+            sb.AppendLine($"[{DateTime.Now:HH:mm:ss}] {message}");
 
-                if (!string.IsNullOrWhiteSpace(LogText))
-                    LogText += Environment.NewLine;
+            if (!string.IsNullOrWhiteSpace(LogText))
+                LogText += Environment.NewLine;
 
-                LogText += sb.ToString().TrimEnd();
-            });
+            LogText += sb.ToString().TrimEnd();
         }
     }
 }

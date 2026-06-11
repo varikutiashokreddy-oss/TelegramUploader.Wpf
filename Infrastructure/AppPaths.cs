@@ -9,18 +9,16 @@ namespace TelegramUploader.Wpf.Infrastructure
 {
     public static class AppPaths
     {
-        public static readonly string Root =
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TelegramUploaderWpf");
+        public static string BaseDirectory =>
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "TelegramUploader");
 
-        public static readonly string SettingsFile = Path.Combine(Root, "settings.json");
-        public static readonly string UploadsFile = Path.Combine(Root, "uploads.json");
-        public static readonly string LogsFile = Path.Combine(Root, "app.log");
-        public static readonly string SessionDirectory = Path.Combine(Root, "session");
+        public static string SettingsFile => Path.Combine(BaseDirectory, "settings.json");
+        public static string UploadsFile => Path.Combine(BaseDirectory, "uploads.json");
 
-        static AppPaths()
-        {
-            Directory.CreateDirectory(Root);
-            Directory.CreateDirectory(SessionDirectory);
-        }
+        public static string BackendDirectory =>
+            Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "TelegramUploader.Backend"));
+
+        public static string BackendModulePath =>
+            Path.Combine(BackendDirectory, "backend.mjs");
     }
 }
